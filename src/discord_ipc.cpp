@@ -10,6 +10,16 @@ using json = nlohmann::json;
 
 namespace scrpc {
 
+namespace {
+
+std::string json_str(const json& obj, const char* key) {
+    if (!obj.is_object() || !obj.contains(key)) return "";
+    const auto& v = obj[key];
+    return v.is_string() ? v.get<std::string>() : "";
+}
+
+}  // namespace
+
 ActivityBuildResult build_activity(const MediaSessionInfo& cur, const TrackInfo& info) {
     double dur = cur.dur_sec > 0.0 ? cur.dur_sec : info.sc_dur;
     bool is_playing = cur.status == PlaybackState::Playing;
@@ -130,7 +140,7 @@ bool DiscordClient::connect() {
     }
     try {
         auto parsed = json::parse(reply);
-        if (parsed.contains("code") || parsed.value("evt", "") == "ERROR") {
+        if (parsed.contains("code") || json_str(parsed, "evt") == "ERROR") {
             close();
             return false;
         }
@@ -166,8 +176,8 @@ bool DiscordClient::send_activity_json(const std::string& payload_str, bool* val
     }
     try {
         auto parsed = json::parse(reply);
-        if (parsed.value("evt", "") == "ERROR") {
-            std::string msg = parsed["data"].value("message", "");
+        if (json_str(parsed, "evt") == "ERROR") {
+            std::string msg = parsed.contains("data") ? json_str(parsed["data"], "message") : "";
             if (msg.find("Child \"activity\" fails") != std::string::npos) {
                 if (validation_err) *validation_err = true;
                 log_line("Ошибка параметров активности: " + msg);

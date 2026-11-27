@@ -17,6 +17,24 @@ namespace scrpc {
 
 namespace {
 
+std::string jstr(const json& obj, const char* key) {
+    if (!obj.is_object() || !obj.contains(key)) return "";
+    const auto& v = obj[key];
+    return v.is_string() ? v.get<std::string>() : "";
+}
+
+double jnum(const json& obj, const char* key, double def = 0.0) {
+    if (!obj.is_object() || !obj.contains(key)) return def;
+    const auto& v = obj[key];
+    return v.is_number() ? v.get<double>() : def;
+}
+
+bool jbool(const json& obj, const char* key, bool def = false) {
+    if (!obj.is_object() || !obj.contains(key)) return def;
+    const auto& v = obj[key];
+    return v.is_boolean() ? v.get<bool>() : def;
+}
+
 std::string upgrade_sc_art(const std::string& url) {
     if (url.empty()) return "";
     size_t pos = url.rfind("-large.");
@@ -28,10 +46,10 @@ std::string upgrade_sc_art(const std::string& url) {
 
 double score_sc_track(const json& item, const std::string& artist,
                       const std::string& title, double dur) {
-    std::string t_title = norm_cmp(item.value("title", ""));
+    std::string t_title = norm_cmp(jstr(item, "title"));
     std::string t_user;
     if (item.contains("user") && item["user"].is_object()) {
-        t_user = norm_cmp(item["user"].value("username", ""));
+        t_user = norm_cmp(jstr(item["user"], "username"));
     }
     std::string q_title = norm_cmp(title);
     std::string q_artist = norm_cmp(artist);
@@ -59,7 +77,7 @@ double score_sc_track(const json& item, const std::string& artist,
         }
     }
 
-    double sc_dur = item.value("duration", 0.0) / 1000.0;
+    double sc_dur = jnum(item, "duration", 0.0) / 1000.0;
     if (dur > 5.0 && sc_dur > 5.0) {
         double diff = std::abs(dur - sc_dur);
         if (diff <= 3.5) {
@@ -117,15 +135,17 @@ std::string itunes_artwork(const std::string& artist, const std::string& title) 
     if (!res.ok()) return "";
     try {
         auto data = json::parse(res.body);
-        for (const auto& item : data.value("results", json::array())) {
-            double t_sim = similarity_ratio(strip_brackets(title), strip_brackets(item.value("trackName", "")));
-            double a_sim = similarity_ratio(norm_cmp(artist), norm_cmp(item.value("artistName", "")));
-            if (t_sim >= 0.72 && (artist.empty() || a_sim >= 0.55)) {
-                std::string art = item.value("artworkUrl100", "");
-                if (!art.empty()) {
-                    size_t p = art.find("100x100bb");
-                    if (p != std::string::npos) art.replace(p, 9, "600x600bb");
-                    return art;
+        if (data.contains("results") && data["results"].is_array()) {
+            for (const auto& item : data["results"]) {
+                double t_sim = similarity_ratio(strip_brackets(title), strip_brackets(jstr(item, "trackName")));
+                double a_sim = similarity_ratio(norm_cmp(artist), norm_cmp(jstr(item, "artistName")));
+                if (t_sim >= 0.72 && (artist.empty() || a_sim >= 0.55)) {
+                    std::string art = jstr(item, "artworkUrl100");
+                    if (!art.empty()) {
+                        size_t p = art.find("100x100bb");
+                        if (p != std::string::npos) art.replace(p, 9, "600x600bb");
+                        return art;
+                    }
                 }
             }
         }
@@ -140,19 +160,21 @@ std::string deezer_artwork(const std::string& artist, const std::string& title) 
     if (!res.ok()) return "";
     try {
         auto data = json::parse(res.body);
-        for (const auto& item : data.value("data", json::array())) {
-            double t_sim = similarity_ratio(strip_brackets(title), strip_brackets(item.value("title", "")));
-            std::string a_name;
-            if (item.contains("artist") && item["artist"].is_object()) {
-                a_name = item["artist"].value("name", "");
-            }
-            double a_sim = similarity_ratio(norm_cmp(artist), norm_cmp(a_name));
-            if (t_sim >= 0.72 && (artist.empty() || a_sim >= 0.55)) {
-                if (item.contains("album") && item["album"].is_object()) {
-                    std::string xl = item["album"].value("cover_xl", "");
-                    if (!xl.empty()) return xl;
-                    std::string big = item["album"].value("cover_big", "");
-                    if (!big.empty()) return big;
+        if (data.contains("data") && data["data"].is_array()) {
+            for (const auto& item : data["data"]) {
+                double t_sim = similarity_ratio(strip_brackets(title), strip_brackets(jstr(item, "title")));
+                std::string a_name;
+                if (item.contains("artist") && item["artist"].is_object()) {
+                    a_name = jstr(item["artist"], "name");
+                }
+                double a_sim = similarity_ratio(norm_cmp(artist), norm_cmp(a_name));
+                if (t_sim >= 0.72 && (artist.empty() || a_sim >= 0.55)) {
+                    if (item.contains("album") && item["album"].is_object()) {
+                        std::string xl = jstr(item["album"], "cover_xl");
+                        if (!xl.empty()) return xl;
+                        std::string big = jstr(item["album"], "cover_big");
+                        if (!big.empty()) return big;
+                    }
                 }
             }
         }
@@ -319,17 +341,17 @@ TrackInfo TrackResolver::resolve(const MediaSessionInfo& cur) {
 
     if (cache.contains(cache_key) && cache[cache_key].is_object()) {
         const auto& c = cache[cache_key];
-        bool is_temp = c.value("temp", false);
-        double ts = c.value("ts", 0.0);
-        std::string cached_art = c.value("art", "");
+        bool is_temp = jbool(c, "temp", false);
+        double ts = jnum(c, "ts", 0.0);
+        std::string cached_art = jstr(c, "art");
         if (!(is_temp && now - ts > kTempArtTtlSec) &&
             (cached_art.empty() || is_valid_image_url(cached_art))) {
             TrackInfo hit;
             hit.art = cached_art;
-            hit.track_url = c.value("track_url", "");
-            hit.artist_url = c.value("artist_url", "");
-            hit.genre = c.value("genre", "");
-            hit.sc_dur = c.value("sc_dur", 0.0);
+            hit.track_url = jstr(c, "track_url");
+            hit.artist_url = jstr(c, "artist_url");
+            hit.genre = jstr(c, "genre");
+            hit.sc_dur = jnum(c, "sc_dur", 0.0);
             hit.temp = is_temp;
             hit.ts = ts;
             return hit;
