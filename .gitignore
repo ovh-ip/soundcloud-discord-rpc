@@ -1,0 +1,12 @@
+build/
+cmake-build-*/
+out/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.log
+*.log.old
+*.lock
+track_cache.json
+.vs/
